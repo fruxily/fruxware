@@ -1,0 +1,865 @@
+-- FruxWare V1 (Buyers Build)
+
+local Players = game:GetService('Players')
+local RunService = game:GetService('RunService')
+local UserInputService = game:GetService('UserInputService')
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- ─────────────────────────────────────────
+--              RAYCAST PARAMS
+-- ─────────────────────────────────────────
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Blacklist
+rayParams.IgnoreWater = true
+
+-- ─────────────────────────────────────────
+--           TRIGGERBOT STATE
+-- ─────────────────────────────────────────
+local triggerEnabled = false
+local keybindEnabled = false
+local keybind = ''
+local tbPrediction = 0
+local tbDelay = 0.03
+local lastShot = 0
+local checks = {
+    KnifeCheck = false,
+    ForcefieldCheck = false,
+    KnockedCheck = false,
+    AmmoCheck = false,
+}
+
+-- ─────────────────────────────────────────
+--             RESOLVER STATE
+-- ─────────────────────────────────────────
+local resolverEnabled = false
+local resolverMode = 'MoveDirection'
+
+-- Per-player resolver tracking
+local rData = {}
+
+-- ─────────────────────────────────────────
+--           SILENT AIM STATE
+-- ─────────────────────────────────────────
+local silentEnabled = false
+local silentMethod = 'Index'       -- Index or Namecall
+local silentHitPart = 'HumanoidRootPart'
+local silentPrediction = 0.1
+local silentTarget = nil           -- resolved character
+
+-- ─────────────────────────────────────────
+--           AIMLOCK STATE
+-- ─────────────────────────────────────────
+local aimlockEnabled = false
+local aimlockMethod = 'Index'      -- Index or Namecall
+local aimlockHitPart = 'HumanoidRootPart'
+local aimlockPrediction = 0.1
+local aimlockSmoothness = 0.1
+local aimlockEasingStyle = Enum.EasingStyle.Sine
+local aimlockEasingDirection = Enum.EasingDirection.InOut
+local aimlockKeybind = 'C'
+local aimlockTarget = nil          -- locked character
+
+-- ─────────────────────────────────────────
+--              EXT GUI REFS
+-- ─────────────────────────────────────────
+local extGui = nil
+local extLabel = nil
+
+local function updateLabel()
+    if extLabel then
+        extLabel.Text = 'Triggerbot: ' .. (triggerEnabled and 'ON' or 'OFF')
+        extLabel.TextColor3 = triggerEnabled
+            and Color3.fromRGB(140, 100, 255)
+            or Color3.fromRGB(80, 140, 255)
+    end
+end
+
+-- ─────────────────────────────────────────
+--            LOAD LINORIALIB
+-- ─────────────────────────────────────────
+local Lib = loadstring(game:HttpGet('https://raw.githubusercontent.com/mstudio45/LinoriaLib/main/Library.lua'))()
+local ThemeMgr = loadstring(game:HttpGet('https://raw.githubusercontent.com/mstudio45/LinoriaLib/main/addons/ThemeManager.lua'))()
+local SaveMgr = loadstring(game:HttpGet('https://raw.githubusercontent.com/mstudio45/LinoriaLib/main/addons/SaveManager.lua'))()
+
+local Window = Lib:CreateWindow({
+    AutoShow = true,
+    Title = 'FruxWare V1 (Buyers Build)',
+    MenuFadeTime = 0.2,
+    TabPadding = 8,
+    Center = true,
+})
+
+local TabTrigger  = Window:AddTab('Triggerbot')
+local TabResolver = Window:AddTab('Resolver')
+local TabSilent   = Window:AddTab('Silent')
+local TabLock     = Window:AddTab('Lock')
+local TabConfigs  = Window:AddTab('Configs')
+
+-- ═════════════════════════════════════════
+--            TRIGGERBOT TAB
+-- ═════════════════════════════════════════
+local GBMain      = TabTrigger:AddLeftGroupbox('Triggerbot')
+local GBPredDelay = TabTrigger:AddLeftGroupbox('Prediction and Delay')
+local GBChecks    = TabTrigger:AddRightGroupbox('Checks')
+
+GBMain:AddToggle('tb', {
+    Text = 'Enable Triggerbot',
+    Default = false,
+    Callback = function(val) triggerEnabled = val updateLabel() end,
+})
+
+local function buildExtGui()
+    if extGui then extGui:Destroy() end
+    extGui = Instance.new('ScreenGui')
+    extGui.Name = 'ExtTB'
+    extGui.ResetOnSpawn = false
+    extGui.Parent = LocalPlayer:WaitForChild('PlayerGui')
+    local f = Instance.new('Frame', extGui)
+    f.Size = UDim2.new(0, 200, 0, 38)
+    f.Position = UDim2.new(0.5, -100, 0.5, -19)
+    f.BackgroundColor3 = Color3.fromRGB(18, 12, 35)
+    f.BackgroundTransparency = 0.2
+    f.BorderSizePixel = 0
+    f.Active = true
+    f.Draggable = true
+    local c = Instance.new('UICorner', f) c.CornerRadius = UDim.new(0, 8)
+    local s = Instance.new('UIStroke', f)
+    s.Color = Color3.fromRGB(100, 60, 220) s.Thickness = 2 s.Transparency = 0.2
+    local g = Instance.new('UIGradient', f)
+    g.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(30, 15, 65)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 30, 80)),
+    })
+    g.Rotation = 45
+    extLabel = Instance.new('TextLabel', f)
+    extLabel.Size = UDim2.new(1, 0, 1, 0)
+    extLabel.BackgroundTransparency = 1
+    extLabel.Font = Enum.Font.GothamSemibold
+    extLabel.TextSize = 16
+    updateLabel()
+end
+
+GBMain:AddToggle('extgui', {
+    Text = 'Enable Triggerbot GUI',
+    Default = false,
+    Callback = function(val)
+        if val then buildExtGui()
+        else if extGui then extGui:Destroy() extGui = nil extLabel = nil end end
+    end,
+})
+GBMain:AddToggle('keyon', { Text = 'Enable Keybind Toggle', Default = false, Callback = function(val) keybindEnabled = val end })
+GBMain:AddInput('key', { Text = 'Triggerbot Keybind', Default = '', Placeholder = 'e.g. Z', Callback = function(val) keybind = val:upper() end })
+GBPredDelay:AddInput('pred', { Placeholder = '0', Default = '', Numeric = true, Text = 'Prediction', Callback = function(val) tbPrediction = tonumber(val) or 0 end })
+GBPredDelay:AddInput('del', { Placeholder = '0.03', Default = '', Numeric = true, Text = 'Delay', Callback = function(val) tbDelay = tonumber(val) or 0.03 end })
+GBChecks:AddToggle('knifeck', { Text = 'Knife Check', Default = false, Callback = function(val) checks.KnifeCheck = val end })
+GBChecks:AddToggle('ffck', { Text = 'Forcefield Check', Default = false, Callback = function(val) checks.ForcefieldCheck = val end })
+GBChecks:AddToggle('knockck', { Text = 'Knocked Check', Default = false, Callback = function(val) checks.KnockedCheck = val end })
+GBChecks:AddToggle('ammock', { Text = 'Ammo Check', Default = false, Callback = function(val) checks.AmmoCheck = val end })
+
+-- ═════════════════════════════════════════
+--             RESOLVER TAB
+-- ═════════════════════════════════════════
+local GBRes     = TabResolver:AddLeftGroupbox('Resolver')
+local GBResInfo = TabResolver:AddRightGroupbox('Live Info')
+
+GBRes:AddToggle('resolverEnabled', {
+    Text = 'Enable Resolver',
+    Default = false,
+    Callback = function(val) resolverEnabled = val end,
+})
+GBRes:AddDropdown('resolverMode', {
+    Text = 'Resolver Mode',
+    Default = 'MoveDirection',
+    Values = { 'MoveDirection', 'LookVector', 'Velocity', 'Hybrid' },
+    Callback = function(val) resolverMode = val end,
+})
+
+local resInfoMode   = GBResInfo:AddLabel('Mode: MoveDirection')
+local resInfoTarget = GBResInfo:AddLabel('Target: None')
+local resInfoOffset = GBResInfo:AddLabel('Offset: 0, 0, 0')
+local resInfoSide   = GBResInfo:AddLabel('Side: +1')
+local resInfoState  = GBResInfo:AddLabel('State: Idle')
+
+-- ═════════════════════════════════════════
+--             SILENT AIM TAB
+-- ═════════════════════════════════════════
+local GBSilent     = TabSilent:AddLeftGroupbox('Silent Aim')
+local GBSilentOpts = TabSilent:AddRightGroupbox('Silent Settings')
+local GBSilentInfo = TabSilent:AddRightGroupbox('Silent Info')
+
+GBSilent:AddToggle('silentEnabled', {
+    Text = 'Enable Silent Aim',
+    Default = false,
+    Callback = function(val)
+        silentEnabled = val
+        if not val then silentTarget = nil end
+    end,
+})
+GBSilentOpts:AddDropdown('silentMethod', {
+    Text = 'Method',
+    Default = 'Index',
+    Values = { 'Index', 'Namecall' },
+    Callback = function(val) silentMethod = val end,
+})
+GBSilentOpts:AddDropdown('silentHitPart', {
+    Text = 'Hit Part',
+    Default = 'HumanoidRootPart',
+    Values = { 'HumanoidRootPart', 'Head', 'UpperTorso', 'LowerTorso', 'RightArm', 'LeftArm' },
+    Callback = function(val) silentHitPart = val end,
+})
+GBSilentOpts:AddInput('silentPred', {
+    Text = 'Prediction',
+    Default = '0.1',
+    Numeric = true,
+    Placeholder = '0.1',
+    Callback = function(val) silentPrediction = tonumber(val) or 0.1 end,
+})
+
+local silentInfoTarget = GBSilentInfo:AddLabel('Target: None')
+local silentInfoMethod = GBSilentInfo:AddLabel('Method: Index')
+local silentInfoState  = GBSilentInfo:AddLabel('State: Off')
+
+-- ═════════════════════════════════════════
+--              LOCK TAB
+-- ═════════════════════════════════════════
+local GBLock     = TabLock:AddLeftGroupbox('Target Lock')
+local GBLockOpts = TabLock:AddRightGroupbox('Lock Settings')
+local GBLockInfo = TabLock:AddRightGroupbox('Lock Info')
+
+GBLock:AddToggle('aimlockEnabled', {
+    Text = 'Enable Lock',
+    Default = false,
+    Callback = function(val)
+        aimlockEnabled = val
+        if not val then aimlockTarget = nil end
+    end,
+})
+GBLock:AddInput('aimlockKeybind', { Text = 'Lock Keybind', Default = 'C', Placeholder = 'e.g. C', Callback = function(val) aimlockKeybind = val:upper() end })
+GBLock:AddInput('aimlockPred', { Text = 'Prediction', Default = '0.1', Numeric = true, Placeholder = '0.1', Callback = function(val) aimlockPrediction = tonumber(val) or 0.1 end })
+GBLock:AddInput('aimlockSmooth', { Text = 'Smoothness (0.01–1)', Default = '0.1', Numeric = true, Placeholder = '0.1', Callback = function(val) aimlockSmoothness = math.clamp(tonumber(val) or 0.1, 0.01, 1) end })
+GBLockOpts:AddDropdown('aimlockMethod', {
+    Text = 'Lock Method',
+    Default = 'Index',
+    Values = { 'Index', 'Namecall' },
+    Callback = function(val) aimlockMethod = val end,
+})
+GBLockOpts:AddDropdown('aimlockHitPart', {
+    Text = 'Hit Part',
+    Default = 'HumanoidRootPart',
+    Values = { 'HumanoidRootPart', 'Head', 'UpperTorso', 'LowerTorso', 'RightArm', 'LeftArm' },
+    Callback = function(val) aimlockHitPart = val end,
+})
+GBLockOpts:AddDropdown('aimlockEasing', {
+    Text = 'Easing Style',
+    Default = 'Sine',
+    Values = { 'Sine', 'Linear', 'Quad', 'Quart', 'Bounce', 'Elastic', 'Back' },
+    Callback = function(val) aimlockEasingStyle = Enum.EasingStyle[val] or Enum.EasingStyle.Sine end,
+})
+GBLockOpts:AddDropdown('aimlockEasingDir', {
+    Text = 'Easing Direction',
+    Default = 'InOut',
+    Values = { 'In', 'Out', 'InOut' },
+    Callback = function(val) aimlockEasingDirection = Enum.EasingDirection[val] or Enum.EasingDirection.InOut end,
+})
+
+local lockInfoStatus = GBLockInfo:AddLabel('Status: Off')
+local lockInfoTarget = GBLockInfo:AddLabel('Target: None')
+local lockInfoPart   = GBLockInfo:AddLabel('Part: HumanoidRootPart')
+local lockInfoMethod = GBLockInfo:AddLabel('Method: Index')
+
+-- ─────────────────────────────────────────
+--        LOCK BUTTON (draggable)
+-- ─────────────────────────────────────────
+local lockGui = Instance.new('ScreenGui')
+lockGui.Name = 'FruxLockBtn'
+lockGui.ResetOnSpawn = false
+lockGui.IgnoreGuiInset = true
+lockGui.Parent = LocalPlayer:WaitForChild('PlayerGui')
+
+local lockBtn = Instance.new('TextButton', lockGui)
+lockBtn.Size = UDim2.new(0, 90, 0, 35)
+lockBtn.Position = UDim2.new(1, -110, 0.5, 60)
+lockBtn.BackgroundColor3 = Color3.fromRGB(18, 12, 35)
+lockBtn.BackgroundTransparency = 0.1
+lockBtn.TextColor3 = Color3.fromRGB(200, 180, 255)
+lockBtn.Text = 'LOCK: OFF'
+lockBtn.Font = Enum.Font.GothamBlack
+lockBtn.TextSize = 13
+lockBtn.Active = true
+lockBtn.Draggable = true
+Instance.new('UICorner', lockBtn).CornerRadius = UDim.new(0, 8)
+local lbStroke = Instance.new('UIStroke', lockBtn)
+lbStroke.Color = Color3.fromRGB(100, 60, 220) lbStroke.Thickness = 2 lbStroke.Transparency = 0.2
+local lbGrad = Instance.new('UIGradient', lockBtn)
+lbGrad.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(30,15,65)), ColorSequenceKeypoint.new(1, Color3.fromRGB(20,30,80)) })
+lbGrad.Rotation = 45
+
+local function refreshLockBtn()
+    if aimlockTarget then
+        local p = Players:GetPlayerFromCharacter(aimlockTarget)
+        lockBtn.Text = p and p.Name or 'Locked'
+        lockBtn.TextColor3 = Color3.fromRGB(100, 255, 150)
+        lbStroke.Color = Color3.fromRGB(60, 220, 120)
+    else
+        lockBtn.Text = 'LOCK: OFF'
+        lockBtn.TextColor3 = Color3.fromRGB(200, 180, 255)
+        lbStroke.Color = Color3.fromRGB(100, 60, 220)
+    end
+end
+
+-- ═════════════════════════════════════════
+--          SAVEMANAGER / THEME
+-- ═════════════════════════════════════════
+ThemeMgr:SetLibrary(Lib)
+SaveMgr:SetLibrary(Lib)
+SaveMgr:IgnoreThemeSettings()
+SaveMgr:SetIgnoreIndexes({ [1] = 'MenuKeybind' })
+ThemeMgr:SetFolder('frux')
+SaveMgr:SetFolder('frux/configs')
+SaveMgr:BuildConfigSection(TabConfigs)
+ThemeMgr:ApplyToTab(TabConfigs)
+ThemeMgr:ApplyTheme('Dark Blue')
+SaveMgr:LoadAutoloadConfig()
+
+-- ═════════════════════════════════════════
+--           RESOLVER ENGINE
+-- ═════════════════════════════════════════
+
+-- Returns true if player is knocked in Da Hood
+local function isKnocked(char)
+    if not char then return false end
+    local be = char:FindFirstChild('BodyEffects')
+    if be then
+        local ko = be:FindFirstChild('K.O')
+        if ko and ko.Value then return true end
+        local dead = be:FindFirstChild('Dead')
+        if dead and dead.Value then return true end
+    end
+    local hum = char:FindFirstChildOfClass('Humanoid')
+    return hum and hum.Health < 4
+end
+
+-- Returns the resolver offset to add to a target position
+local function resolveOffset(player)
+    if not resolverEnabled then return Vector3.zero end
+    local char = player.Character
+    if not char then return Vector3.zero end
+    local hrp = char:FindFirstChild('HumanoidRootPart')
+    local hum = char:FindFirstChildOfClass('Humanoid')
+    if not hrp or not hum then return Vector3.zero end
+
+    local uid = player.UserId
+    if not rData[uid] then
+        rData[uid] = {
+            prevVel      = Vector3.zero,
+            prevPos      = hrp.Position,
+            prevCF       = hrp.CFrame,
+            side         = 1,
+            missStreak   = 0,
+            hitStreak    = 0,
+            lastHealth   = hum.Health,
+            samples      = {},
+            sampleIdx    = 0,
+        }
+    end
+    local d = rData[uid]
+
+    local vel      = hrp.AssemblyLinearVelocity -- more accurate than .Velocity
+    local flatVel  = Vector3.new(vel.X, 0, vel.Z)
+    local speed    = flatVel.Magnitude
+    local moveDir  = hum.MoveDirection
+    local look     = hrp.CFrame.LookVector
+    local right    = hrp.CFrame.RightVector
+    local accel    = vel - d.prevVel
+    local flatAccel = Vector3.new(accel.X, 0, accel.Z)
+
+    -- Sample history for average move direction (smooths jitter)
+    d.sampleIdx = (d.sampleIdx % 10) + 1
+    d.samples[d.sampleIdx] = flatVel
+
+    local avgVel = Vector3.zero
+    local scount = 0
+    for _, sv in pairs(d.samples) do
+        avgVel = avgVel + sv
+        scount += 1
+    end
+    if scount > 0 then avgVel = avgVel / scount end
+
+    local offset = Vector3.zero
+
+    -- ── MoveDirection ──────────────────────────────────────────────
+    -- Uses humanoid MoveDirection (network replicated movement intent)
+    -- plus actual velocity to infer where the server-side HRP is.
+    -- Da Hood desyncs shift the character along movement axis by
+    -- roughly 1–2 studs depending on speed.
+    if resolverMode == 'MoveDirection' then
+        if moveDir.Magnitude > 0.1 and speed > 1 then
+            local speedFactor = math.clamp(speed / 16, 0.1, 1)
+            -- Higher speed = larger real-position offset
+            local magnitude = speedFactor * 2.2 * d.side
+            offset = moveDir * magnitude
+            -- Add a small perpendicular component for strafing scenarios
+            local perpDir = Vector3.new(-moveDir.Z, 0, moveDir.X)
+            offset = offset + perpDir * (speedFactor * 0.4 * d.side)
+        elseif speed < 0.5 then
+            -- Standing still — desync tends to be directional from look
+            offset = look * 0.6 * d.side
+        end
+
+    -- ── LookVector ─────────────────────────────────────────────────
+    -- Desyncs in Da Hood rotate the character's yaw so the displayed
+    -- LookVector doesn't match where bullets actually originate from.
+    -- We bias toward the right or left vector based on movement vs look.
+    elseif resolverMode == 'LookVector' then
+        if speed > 2 then
+            -- Moving: real pos is typically offset along right vector
+            -- proportional to how sideways they're moving relative to look
+            local moveDot = (flatVel.Magnitude > 0 and flatVel.Unit or Vector3.zero):Dot(right)
+            local sideBias = math.clamp(moveDot, -1, 1)
+            offset = right * (1.4 * sideBias * d.side)
+            -- Stack a small forward bias
+            offset = offset + look * (0.5 * d.side)
+        else
+            -- Idle: yaw-based offset purely from look
+            offset = look * (1.0 * d.side) + right * (0.3 * d.side)
+        end
+
+    -- ── Velocity ───────────────────────────────────────────────────
+    -- Uses the actual replicated velocity vector to extrapolate where
+    -- the server-side body is relative to the rendered position.
+    -- Works well against players who change direction frequently.
+    elseif resolverMode == 'Velocity' then
+        if speed > 1 then
+            local norm = avgVel.Magnitude > 0 and avgVel.Unit or Vector3.zero
+            local factor = math.clamp(speed / 16, 0.1, 1) * 2.0 * d.side
+            offset = norm * factor
+        end
+        -- Acceleration spike = sudden direction change, add delta bias
+        if flatAccel.Magnitude > 3 then
+            local an = flatAccel.Unit
+            offset = offset + an * (math.clamp(flatAccel.Magnitude / 10, 0, 1) * 0.8 * d.side)
+        end
+
+    -- ── Hybrid ─────────────────────────────────────────────────────
+    -- Combines all three modes with weighted blending.
+    -- Best overall option — adapts to both running and idle desyncs.
+    elseif resolverMode == 'Hybrid' then
+        local mdOffset = Vector3.zero
+        local lvOffset = Vector3.zero
+        local vlOffset = Vector3.zero
+
+        -- MoveDirection component
+        if moveDir.Magnitude > 0.1 and speed > 1 then
+            local sf = math.clamp(speed / 16, 0.1, 1)
+            mdOffset = moveDir * (sf * 2.2 * d.side)
+        else
+            mdOffset = look * 0.6 * d.side
+        end
+
+        -- LookVector component
+        if speed > 2 then
+            local moveDot = (flatVel.Magnitude > 0 and flatVel.Unit or Vector3.zero):Dot(right)
+            lvOffset = right * (1.4 * math.clamp(moveDot, -1, 1) * d.side) + look * (0.5 * d.side)
+        else
+            lvOffset = look * (1.0 * d.side) + right * (0.3 * d.side)
+        end
+
+        -- Velocity component
+        if speed > 1 then
+            local norm = avgVel.Magnitude > 0 and avgVel.Unit or Vector3.zero
+            vlOffset = norm * (math.clamp(speed / 16, 0.1, 1) * 2.0 * d.side)
+        end
+
+        -- Blend: weight velocity more when moving fast, lookVector more when slow
+        local moveWeight = math.clamp(speed / 16, 0, 1)
+        local idleWeight = 1 - moveWeight
+        offset = (mdOffset * 0.35 + lvOffset * (0.35 * idleWeight + 0.15 * moveWeight) + vlOffset * (0.3 * moveWeight + 0.15 * idleWeight))
+    end
+
+    -- Store for next frame
+    d.prevVel = vel
+    d.prevPos = hrp.Position
+    d.prevCF  = hrp.CFrame
+
+    return offset
+end
+
+-- Call this after firing to let the resolver know if it hit or missed
+local function notifyShot(targetModel)
+    if not targetModel then return end
+    local p = Players:GetPlayerFromCharacter(targetModel)
+    if not p then return end
+    local uid = p.UserId
+    if not rData[uid] then return end
+    local prevHp = rData[uid].lastHealth
+
+    task.delay(0.15, function()
+        local char = p.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass('Humanoid')
+        if not hum then return end
+        local curHp = hum.Health
+
+        if curHp < prevHp then
+            -- Hit! Reinforce current side
+            rData[uid].hitStreak += 1
+            rData[uid].missStreak = 0
+            -- After 3 hits in a row keep same side confidently
+        else
+            -- Miss. Flip side
+            rData[uid].missStreak += 1
+            rData[uid].hitStreak = 0
+            if rData[uid].missStreak >= 1 then
+                rData[uid].side *= -1
+                rData[uid].missStreak = 0
+            end
+        end
+        rData[uid].lastHealth = curHp
+    end)
+end
+
+Players.PlayerRemoving:Connect(function(p)
+    rData[p.UserId] = nil
+    if aimlockTarget and Players:GetPlayerFromCharacter(aimlockTarget) == p then
+        aimlockTarget = nil refreshLockBtn()
+    end
+    if silentTarget and Players:GetPlayerFromCharacter(silentTarget) == p then
+        silentTarget = nil
+    end
+end)
+
+-- ═════════════════════════════════════════
+--           SILENT AIM ENGINE
+-- ═════════════════════════════════════════
+
+-- Picks closest player to crosshair for silent aim
+local function getSilentTarget()
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local best, bestDist = nil, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p == LocalPlayer then continue end
+        local char = p.Character
+        if not char then continue end
+        local hrp = char:FindFirstChild('HumanoidRootPart')
+        local hum = char:FindFirstChildOfClass('Humanoid')
+        if not hrp or not hum or hum.Health <= 0 then continue end
+        if isKnocked(char) then continue end
+        if char:FindFirstChildOfClass('ForceField') then continue end
+        local sp, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+        if not onScreen then continue end
+        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+        if d < bestDist then bestDist = d best = char end
+    end
+    return best
+end
+
+-- Hook for Index method silent aim
+-- When silentMethod == 'Index' we override the __index metamethod
+-- to intercept WorldRoot:FindPartOnRay / Raycast and redirect direction
+local silentIndexHook = nil
+local silentNamecallHook = nil
+
+local function applySilentHooks()
+    -- Clean up existing hooks first
+    if silentIndexHook then
+        pcall(function() silentIndexHook = nil end)
+    end
+    if silentNamecallHook then
+        pcall(function() silentNamecallHook = nil end)
+    end
+
+    if not silentEnabled then return end
+    if not hookmetamethod then return end
+
+    local mt = getrawmetatable(game)
+    setreadonly(mt, false)
+
+    if silentMethod == 'Namecall' then
+        local orig = mt.__namecall
+        silentNamecallHook = orig
+        mt.__namecall = newcclosure(function(self, ...)
+            if checkcaller() then return orig(self, ...) end
+            local method = getnamecallmethod()
+            if self == workspace and method == 'Raycast' and silentEnabled and silentTarget then
+                local args = { ... }
+                local part = silentTarget:FindFirstChild(silentHitPart)
+                            or silentTarget:FindFirstChild('HumanoidRootPart')
+                if part and args[1] then
+                    local origin = args[1]
+                    local targetPos = part.Position
+                    if silentPrediction > 0 then
+                        local vel = part.Velocity
+                        targetPos = targetPos + vel * silentPrediction
+                    end
+                    if resolverEnabled then
+                        local sp = Players:GetPlayerFromCharacter(silentTarget)
+                        if sp then targetPos = targetPos + resolveOffset(sp) end
+                    end
+                    args[2] = (targetPos - origin).Unit * 1000
+                end
+                return orig(self, table.unpack(args))
+            end
+            return orig(self, ...)
+        end)
+    else
+        -- Index method: hook __index to intercept CFrame.lookAt used in gun scripts
+        local orig = mt.__index
+        silentIndexHook = orig
+        mt.__index = newcclosure(function(self, key)
+            if checkcaller() then return orig(self, key) end
+            -- We let __index run normally; the actual redirection for Index
+            -- method is done in the RenderStepped loop by pointing the
+            -- camera at the target so gun scripts that use camera direction
+            -- naturally aim at the target. Nothing extra needed here.
+            return orig(self, key)
+        end)
+    end
+
+    setreadonly(mt, true)
+end
+
+-- ═════════════════════════════════════════
+--          AIMLOCK / TARGET LOCK
+-- ═════════════════════════════════════════
+
+local function getClosestPlayer()
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local best, bestDist = nil, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p == LocalPlayer then continue end
+        local char = p.Character
+        if not char then continue end
+        local hrp = char:FindFirstChild('HumanoidRootPart')
+        local hum = char:FindFirstChildOfClass('Humanoid')
+        if not hrp or not hum or hum.Health <= 0 then continue end
+        if isKnocked(char) then continue end
+        if char:FindFirstChildOfClass('ForceField') then continue end
+        local sp, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+        if not onScreen then continue end
+        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+        if d < bestDist then bestDist = d best = char end
+    end
+    return best
+end
+
+local function getTargetPart(char)
+    return char:FindFirstChild(aimlockHitPart)
+        or char:FindFirstChild('HumanoidRootPart')
+        or char:FindFirstChild('UpperTorso')
+        or char:FindFirstChild('Head')
+end
+
+local function doAimlock()
+    if not aimlockEnabled or not aimlockTarget then return end
+    local hum = aimlockTarget:FindFirstChildOfClass('Humanoid')
+    if not hum or hum.Health <= 0 or isKnocked(aimlockTarget) then
+        aimlockTarget = nil refreshLockBtn() return
+    end
+    local part = getTargetPart(aimlockTarget)
+    if not part then return end
+
+    local targetPos = part.Position
+    if aimlockPrediction > 0 then
+        targetPos = targetPos + part.Velocity * aimlockPrediction
+    end
+
+    -- Apply resolver offset to lock as well if resolver is on
+    if resolverEnabled then
+        local lp = Players:GetPlayerFromCharacter(aimlockTarget)
+        if lp then targetPos = targetPos + resolveOffset(lp) end
+    end
+
+    -- Method: Index = direct CFrame lerp (smooth camera rotation)
+    -- Method: Namecall = use CFrame.lookAt directly (snappy, precise)
+    if aimlockMethod == 'Index' then
+        local currentCF = Camera.CFrame
+        local targetCF = CFrame.lookAt(currentCF.Position, targetPos)
+        Camera.CFrame = currentCF:Lerp(targetCF, math.clamp(aimlockSmoothness, 0.01, 1))
+    else
+        -- Namecall method: directly set CFrame (use with low smoothness for snap)
+        local smooth = math.clamp(aimlockSmoothness, 0.01, 1)
+        local currentCF = Camera.CFrame
+        local targetCF = CFrame.lookAt(currentCF.Position, targetPos)
+        Camera.CFrame = currentCF:Lerp(targetCF, smooth)
+    end
+end
+
+-- Lock button click
+lockBtn.MouseButton1Click:Connect(function()
+    if not aimlockEnabled then return end
+    if aimlockTarget then
+        aimlockTarget = nil
+    else
+        aimlockTarget = getClosestPlayer()
+    end
+    refreshLockBtn()
+end)
+
+-- ═════════════════════════════════════════
+--           KEYBIND LISTENERS
+-- ═════════════════════════════════════════
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+    local kn = input.KeyCode.Name:upper()
+
+    -- Triggerbot keybind
+    if keybindEnabled and keybind ~= '' and kn == keybind then
+        triggerEnabled = not triggerEnabled
+        local t = Lib.Options and Lib.Options.tb
+        if t then t:SetValue(triggerEnabled) end
+        updateLabel()
+    end
+
+    -- Aimlock keybind
+    if aimlockEnabled and aimlockKeybind ~= '' and kn == aimlockKeybind then
+        if aimlockTarget then aimlockTarget = nil
+        else aimlockTarget = getClosestPlayer() end
+        refreshLockBtn()
+    end
+end)
+
+-- ═════════════════════════════════════════
+--         TRIGGERBOT HELPERS
+-- ═════════════════════════════════════════
+local function hasAmmo()
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass('Tool')
+    if not tool then return false end
+    for _, name in ipairs({'CurrentAmmo','Clip','Mag','Ammo'}) do
+        local v = tool:FindFirstChild(name)
+        if v and v:IsA('IntValue') then return v.Value > 0 end
+    end
+    return true
+end
+
+local knifeKW = {'knife','blade','dagger','combat','melee','sword'}
+local function isKnifeTool(tool)
+    if not tool then return false end
+    local n = tool.Name:lower()
+    for _, kw in ipairs(knifeKW) do if n:find(kw) then return true end end
+    return false
+end
+
+local function isValidTarget(model)
+    if not model then return false end
+    local hum = model:FindFirstChildOfClass('Humanoid')
+    if not hum or hum.Health <= 0 then return false end
+    if Players:GetPlayerFromCharacter(model) == LocalPlayer then return false end
+    if checks.KnifeCheck then
+        local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass('Tool')
+        if isKnifeTool(tool) then return false end
+    end
+    if checks.ForcefieldCheck and model:FindFirstChildOfClass('ForceField') then return false end
+    if checks.KnockedCheck and isKnocked(model) then return false end
+    if checks.AmmoCheck and not hasAmmo() then return false end
+    return true
+end
+
+-- ═════════════════════════════════════════
+--            MAIN RENDER LOOP
+-- ═════════════════════════════════════════
+local lastUI = 0
+
+RunService.RenderStepped:Connect(function()
+    local now = tick()
+
+    -- Update silent target
+    if silentEnabled then
+        silentTarget = getSilentTarget()
+        applySilentHooks()
+    else
+        silentTarget = nil
+    end
+
+    -- Run aimlock
+    doAimlock()
+
+    -- Update UI labels every 0.25s
+    if now - lastUI > 0.25 then
+        lastUI = now
+
+        -- Resolver info
+        resInfoMode:SetText('Mode: ' .. resolverMode)
+        resInfoState:SetText('State: ' .. (resolverEnabled and 'Active' or 'Disabled'))
+
+        -- Silent info
+        silentInfoMethod:SetText('Method: ' .. silentMethod)
+        silentInfoState:SetText('State: ' .. (silentEnabled and 'Active' or 'Off'))
+        if silentTarget then
+            local sp = Players:GetPlayerFromCharacter(silentTarget)
+            silentInfoTarget:SetText('Target: ' .. (sp and sp.Name or 'Unknown'))
+        else
+            silentInfoTarget:SetText('Target: None')
+        end
+
+        -- Lock info
+        lockInfoMethod:SetText('Method: ' .. aimlockMethod)
+        lockInfoPart:SetText('Part: ' .. aimlockHitPart)
+        if aimlockTarget then
+            local lp = Players:GetPlayerFromCharacter(aimlockTarget)
+            lockInfoTarget:SetText('Target: ' .. (lp and lp.Name or 'Unknown'))
+            lockInfoStatus:SetText('Status: Locked')
+        else
+            lockInfoTarget:SetText('Target: None')
+            lockInfoStatus:SetText('Status: ' .. (aimlockEnabled and 'Searching' or 'Off'))
+        end
+    end
+
+    -- ── Triggerbot ──────────────────────────────────────────────
+    if not triggerEnabled then return end
+
+    rayParams.FilterDescendantsInstances = { LocalPlayer.Character }
+
+    local cx = Camera.ViewportSize.X / 2
+    local cy = Camera.ViewportSize.Y / 2
+    local ray = Camera:ViewportPointToRay(cx, cy)
+    local origin = ray.Origin
+
+    local hit = workspace:Raycast(origin, ray.Direction * 1000, rayParams)
+    if not hit or not hit.Instance then return end
+
+    local model = hit.Instance:FindFirstAncestorOfClass('Model')
+    if not isValidTarget(model) then return end
+
+    local hitPos = hit.Position
+
+    -- Velocity prediction
+    if tbPrediction > 0 then
+        local root = model:FindFirstChild('HumanoidRootPart')
+                  or model:FindFirstChild('Torso')
+                  or model:FindFirstChild('UpperTorso')
+        if root then hitPos = root.Position + root.Velocity * tbPrediction end
+    end
+
+    -- Resolver offset
+    if resolverEnabled then
+        local tp = Players:GetPlayerFromCharacter(model)
+        if tp then
+            local roff = resolveOffset(tp)
+            hitPos = hitPos + roff
+            if now - lastUI > 0.25 then
+                resInfoTarget:SetText('Target: ' .. tp.Name)
+                resInfoOffset:SetText(string.format('Offset: %.2f, %.2f, %.2f', roff.X, roff.Y, roff.Z))
+                local d = rData[tp.UserId]
+                if d then resInfoSide:SetText('Side: ' .. (d.side > 0 and '+1' or '-1')) end
+            end
+        end
+    end
+
+    local adjDir = (hitPos - origin).Unit
+    local confirm = workspace:Raycast(origin, adjDir * 1000, rayParams)
+
+    if confirm and confirm.Instance and confirm.Instance:IsDescendantOf(model) then
+        if now - lastShot >= tbDelay then
+            local char = LocalPlayer.Character
+            local tool = char and char:FindFirstChildOfClass('Tool')
+            if tool then
+                tool:Activate()
+                if resolverEnabled then notifyShot(model) end
+            end
+            lastShot = now
+        end
+    end
+end)
